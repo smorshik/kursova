@@ -1,9 +1,14 @@
+
 from dataclasses import dataclass, field
 from enum import Enum
 import base64
 import re
 from datetime import datetime
 import math
+import json
+import pickle
+import csv
+import sys
 
 # 1. Enum 
 class SecurityLevel(Enum):
@@ -14,9 +19,9 @@ class SecurityLevel(Enum):
 # 2. Базовий клас
 class Credential:
     """Базовий клас, що приймає секрет, валідує його та шифрує."""
-    def __init__(self, secret: str, name: str, security_level: SecurityLevel):
+    def __init__(self, secret: str, name: str):
         self.name = name
-        self.security_level = security_level
+        self.security_level = SecurityLevel.LOW  # За замовчуванням рівень безпеки LOW
         self.secret = secret
 
     @property
@@ -56,13 +61,12 @@ class Credential:
         if not value:
             raise ValueError("Назва не може бути порожньою!")
         self._name = value
-
-    def get_decrypted_secret(self) -> str:
-        """Повертає розшифрований пароль."""
-        # Беремо наш зашифрований _secret, перетворюємо в байти і декодуємо
-        decoded_bytes = base64.b64decode(self._secret.encode('utf-8'))
-        return decoded_bytes.decode('utf-8')
     
+    def get_decrypted_secret(self):
+        # Метод для отримання розшифрованого секретуgit add .
+        decoded = base64.b64decode(self._secret.encode()).decode()
+        return decoded
+
     def get_details(self):
         # Метод для отримання інформації про запис (назва та рівень безпеки)
         return f"Запис: {self.name} | захист: {self.security_level}"
@@ -94,8 +98,8 @@ class Credential:
 
 class WebAccount(Credential):
     """Розширений клас для веб-акаунтів, що додає URL та ім'я користувача."""
-    def __init__(self, secret: str, name: str, url: str, username: str, security_level: SecurityLevel):
-        super().__init__(secret, name, security_level)
+    def __init__(self, secret: str, name: str, url: str, username: str):
+        super().__init__(secret, name)
         self.url = url
         self.username = username
     
@@ -146,8 +150,8 @@ class WebAccount(Credential):
 
 class BankCard(Credential):
     """Розширений клас для банківських карт, що додає номер карти та термін дії."""
-    def __init__(self, secret: str, name: str, card_number: str, expiry_date: str, security_level: SecurityLevel):
-        super().__init__(secret, name, security_level)
+    def __init__(self, secret: str, name: str, card_number: str, expiry_date: str):
+        super().__init__(secret, name)
         self.card_number = card_number
         self.expiry_date = expiry_date
         self.CVV = secret
@@ -229,40 +233,7 @@ class SecurityThreatScanner:
                 return current_item
                 
         raise StopIteration
-@dataclass
-class Vault:
-    """Сховище паролів (структура даних)."""
-    def __add__(self, other):
-        if not isinstance(other, Vault):
-            raise TypeError("Додати можна лише інше сховище паролів!")
-        # Створюємо нове сховище, яке об'єднує записи з обох сховищів
-        combined_items = self.items + other.items
-        print(f"[OpenVault] Об'єднання сховищ користувачів '{self.owner_name}' та '{other.owner_name}'...")
-        print(f"-> Кількість записів у першому сховищі: {len(self.items)}")
-        print(f"-> Кількість записів у другому сховищі: {len(other.items)}")
-        print(f"-> Створено нове сховище. Разом записів: {len(combined_items)}\n")
-        return Vault(owner_name=f"{self.owner_name} + {other.owner_name}", items=combined_items)
     
-    def __iter__(self):
-        #порядок сортування
-        order = [SecurityLevel.LOW, SecurityLevel.MEDIUM, SecurityLevel.HIGH]
-        for level in order:
-            for item in self.items:
-                if item.security_level == level:
-                    yield item
-
-    owner_name: str
-    # Використовуємо default_factory для створення порожнього списку за замовчуванням
-    items: list = field(default_factory=list) 
-
-    def add_credential(self, cred: Credential):
-        self.items.append(cred)
-
-    def show_all(self):
-        print(f"\n--- Vault: {self.owner_name} ---")
-        for item in self.items:
-            print(item.get_details())
-
 class PasswordStrengthAuditor:
     '''Клас для аудиту сили паролів та надання рекомендацій щодо покращення безпеки.'''
     def __init__(self):
@@ -302,60 +273,209 @@ class PasswordStrengthAuditor:
         self.history.append((credential.name, round(entropy, 2), verdict))
 
         return verdict
+@dataclass
+class Vault:
+    """Сховище паролів (структура даних)."""
+    owner_name: str
+    items: list = field(default_factory=list) 
+    auditor: PasswordStrengthAuditor = field(default_factory=PasswordStrengthAuditor)
+    max_page_size: int = 2
+    def __add__(self, other):
+        if not isinstance(other, Vault):
+            raise TypeError("Додати можна лише інше сховище паролів!")
+        # Створюємо нове сховище, яке об'єднує записи з обох сховищів
+        combined_items = self.items + other.items
+        print(f"[OpenVault] Об'єднання сховищ користувачів '{self.owner_name}' та '{other.owner_name}'...")
+        print(f"-> Кількість записів у першому сховищі: {len(self.items)}")
+        print(f"-> Кількість записів у другому сховищі: {len(other.items)}")
+        print(f"-> Створено нове сховище. Разом записів: {len(combined_items)}\n")
+        return Vault(
+            owner_name=f"{self.owner_name} + {other.owner_name}", 
+            items=combined_items, 
+            max_page_size=self.max_page_size  # Передаємо ліміт у нове сховище
+        )
+    
+    
+    def __iter__(self):
+        return iter(self.items)
+    
+    def get_threats(self):
+        return SecurityThreatScanner(self.items)    
+    
 
+    def add_credential(self, cred: Credential):
+        self.auditor(cred)
+        self.items.append(cred)
+
+    def show_all(self):
+        print(f"\n--- Vault: {self.owner_name} ---")
+        for item in self.items:
+            print(item.get_details())
+
+    def generate_pages(self, page_size: int = None):
+        """Генератор, який 'ліниво' видає записи порціями, спираючись на ліміт з конфігурації."""
+        # Якщо page_size не передано, беремо значення, яке зчитали з JSON
+        size = page_size if page_size is not None else self.max_page_size
+        for i in range(0, len(self.items), size):
+            yield self.items[i:i + size]
+    
+    def load_config(self, filepath="config.json"):
+        """Зчитування конфігурації JSON при старті програми."""
+        try:
+            with open(filepath, "r", encoding="utf-8") as file:
+                config_data = json.load(file)
+                # Оновлюємо атрибути менеджера з файлу конфігурації
+                self.owner_name = config_data.get("default_owner", self.owner_name)
+                self.max_page_size = config_data.get("max_page_size", self.max_page_size)
+                print(f" [System] Налаштування JSON успішно завантажено.")
+                print(f"          Власник: {self.owner_name} | Ліміт сторінки: {self.max_page_size}")
+        except FileNotFoundError:
+            print(" [Warning] Файл конфігурації config.json не знайдено. Використовуються стандартні параметри.")
+
+    def save_system_state(self, filepath="system.pkl"):
+        """Збереження всього стану менеджера у бінарний файл."""
+        with open(filepath, "wb") as f:
+            pickle.dump(self, f)
+        print(f" [System] Стан системи успішно законсервовано в бінарний файл: {filepath}")
+
+    @staticmethod
+    def load_system_state(filepath="system.pkl", default_owner="Vault"):
+        """Відновлення стану менеджера з бінарного файлу."""
+        try:
+            with open(filepath, "rb") as f:
+                restored_vault = pickle.load(f)
+            print(f" [System] Стан системи успішно відновлено. Об'єктів: {len(restored_vault.items)}")
+            return restored_vault
+        except FileNotFoundError:
+            print(" [Warning] Файл резервної копії не знайдено. Буде створено нове сховище.")
+            return Vault(owner_name=default_owner)
+        
+    def export_to_csv(self, filepath="security_report.csv"):
+        """Експорт результатів аудиту безпеки у плоский табличний формат CSV."""
+        # Відкриваємо файл з кодуванням utf-16 та роздільником-табуляцією для Excel
+        with open(filepath, "w", newline="", encoding="utf-16") as f:
+            writer = csv.writer(f, delimiter="\t")
+            
+            # 1. Записуємо заголовки стовпців
+            writer.writerow(["Назва запису", "Тип об'єкта", "Рівень безпеки"])
+            
+            # 2. Пробігаємося по колекції та витягуємо плоскі дані
+            for item in self.items:
+                # Визначаємо зрозумілий текстовий тип для звіту за допомогою isinstance
+                if isinstance(item, WebAccount):
+                    item_type = "Веб-акаунт"
+                elif isinstance(item, BankCard):
+                    item_type = "Банківська карта"
+                else:
+                    item_type = "Базовий запис"
+                
+                # Записуємо плоский рядок (всі методи та приховані секрети ігноруються!)
+                writer.writerow([item.name, item_type, item.security_level.value])
+                
+        print(f" [System] Табличний звіт CSV успішно згенеровано: {filepath}")
+
+    def remove_credential(self, name: str) -> bool:
+        """Видалення запису за його назвою. Повертає True у разі успіху."""
+        for item in self.items:
+            if item.name.lower() == name.lower():
+                self.items.remove(item)
+                return True
+        return False
+
+def show_menu():
+    """Виведення головного меню системи в консоль."""
+    print("\n" + "=" * 40)
+    print("         ГОЛОВНЕ МЕНЮ СИСТЕМИ")
+    print("=" * 40)
+    print("1. Показати всі збережені записи")
+    print("2. Додати новий Веб-акаунт")
+    print("3. Додати нову Банківську карту")
+    print("4. Переглянути записи посторінково")
+    print("5. Зберегти стан сховища (Pickle)")
+    print("6. Експортувати звіт у CSV")
+    print("7. Видалити запис")
+    print("0. Безпечний вихід із програми")
+    print("=" * 40)
+    
 if __name__ == "__main__":
-    import time
-
-    # --- 1. Створення тестового сховища та записів ---
-    vault = Vault(owner_name="Kostya_Vault")
     
-    account_github = WebAccount(
-        secret="MySuperSecret123",
-        name="GitHub",
-        url="https://github.com",
-        username="kostya"
-    )
+    # Ініціалізація системи при старті програми
+    vault = Vault(owner_name="Vault")
+    vault.load_config()
     
-    card_privat = BankCard(
-        secret="999",
-        name="Приват",
-        card_number="1111222233334444",
-        expiry_date="09/28"
-    )
+    # Спроба завантажити бінарний бекап системи
+    backup_vault = Vault.load_system_state(filepath="system.pkl", default_owner=vault.owner_name)
+    backup_vault.max_page_size = vault.max_page_size
+    vault = backup_vault
 
-    account_test = WebAccount(
-        secret="1234567a",
-        name="TestSite",
-        url="https://test.com",
-        username="user"
-    )
+    print("\n[System] Інтерактивний менеджер паролів готовий до роботи.")
 
-    vault.add_credential(account_github)
-    vault.add_credential(card_privat)
-    vault.add_credential(account_test)
+    # Головний нескінченний цикл CLI-інтерфейсу
+    while True:
+        show_menu()
+        try:
+            choice = input("Оберіть дію: ").strip()
+            
+            match choice:
+                case "0":
+                    print("\n[Завершення] Гарантоване автозбереження стану перед виходом...")
+                    vault.save_system_state()
+                    print("Дякуємо, що користувалися нашою системою")
+                    sys.exit(0)  # Безпечний вихід із програми
+                
+                case "1":
+                    vault.show_all()
 
-    # --- 2. Демонстрація роботи Функтора (Завдання 2) ---
-    print("=== Тестування функтора: Аудит сили паролів ===")
-    auditor = PasswordStrengthAuditor()
+                case "2":
+                    name = input("Введіть назву запису: ").strip()
+                    secret = input("Введіть секрет (пароль): ").strip()
+                    url = input("Введіть URL (https://...): ").strip()
+                    username = input("Введіть ім'я користувача: ").strip()
+                    try:
+                        web_account = WebAccount(secret=secret, name=name, url=url, username=username)
+                        vault.add_credential(web_account)
+                        print(f"\n[Успіх] Веб-акаунт '{name}' додано до сховища.")
+                    except ValueError as e:
+                        print(f"\n[Помилка додавання] {e}")
 
-    auditor(account_github)
-    auditor(card_privat)
-    auditor(account_test)
+                case "3":
+                    name = input("Введіть назву запису: ").strip()
+                    secret = input("Введіть CVV (3 цифри): ").strip()
+                    card_number = input("Введіть номер карти (16 цифр): ").strip()
+                    expiry_date = input("Введіть термін дії (MM/YY): ").strip()
+                    try:
+                        bank_card = BankCard(secret=secret, name=name, card_number=card_number, expiry_date=expiry_date)
+                        vault.add_credential(bank_card)
+                        print(f"\n[Успіх] Банківська карта '{name}' додана до сховища.")
+                    except ValueError as e:
+                        print(f"\n[Помилка додавання] {e}")
 
-    print(f"Загалом перевірено записів: {auditor.total_checked}")
-    print(f"Виявлено вразливих паролів: {auditor.weak_detected}")
-    print("\nЖурнал історії аудиту:")
-    for log in auditor.history:
-        print(f"-> Запис: {log[0]} | Бали: {log[1]} | Вердикт: {log[2].value}")
+                case "4":
+                    print("\n[Посторінковий перегляд записів]")
+                    for page_number, page in enumerate(vault.generate_pages(), start=1):
+                        print(f"\n--- Сторінка {page_number} ---")
+                        for item in page:
+                            print(item.get_details())
+                        input("\nНатисніть Enter для перегляду наступної сторінки...")
+                case "5":
+                    vault.save_system_state()
 
-    # --- 3. Демонстрація роботи вашого Ітератора з yield (Завдання 3) ---
-    print("\n=== Тестування кастомного ітератора (Сортування LOW -> HIGH) ===")
-    for item in vault:
-        print(f"[{item.security_level.name}] {item.name}")
+                case "6":
+                    vault.export_to_csv()
 
-    # --- 4. Демонстрація роботи Генератора пагінації (Завдання 4) ---
-    print("\n=== Тестування лінивого генератора (Пагінація по 2 елементи) ===")
-    page_number = 1
-    for page in vault.generate_pages(page_size=2):
-        print(f"Сторінка {page_number}: {page}")
-        page_number += 1
+                case "7":
+                    name_to_remove = input("Введіть назву запису для видалення: ").strip()
+                    if vault.remove_credential(name_to_remove):
+                        print(f"\n[Успіх] Запис '{name_to_remove}' успішно видалено зі сховища.")
+                    else:
+                        print(f"\n[Помилка] Запис '{name_to_remove}' не знайдено у сховищі.")
+
+                case _:
+                    print("\n[Увага] Невідома команда! Будь ласка, оберіть пункт від 0 до 6.")
+                    
+        except ValueError as e:
+            print(f"\n [Помилка введення даних]: {e}")
+            print("Спробуйте виконати дію знову, будьте уважні.")
+        except Exception as e:
+            print(f"\n [Критична помилка інтерфейсу]: {e}")
+

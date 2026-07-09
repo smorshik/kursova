@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "password_vault_system"
+version = "1.0.0"
+authors = [
+    { name = "Костянтин Франко", email = "kostik110608@gmail.com" }
+]
+description = "Об'єктно-орієнтований менеджер паролів та банківських карт із бінарною персистентністю та CLI-інтерфейсом"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
